@@ -31,12 +31,9 @@ impl InterferenceGraph {
         }
 
         // Add edges for interfering vregs
-        let vregs: Vec<VReg> = analysis.ranges.keys().copied().collect();
-        for i in 0..vregs.len() {
-            for j in (i + 1)..vregs.len() {
-                let a = vregs[i];
-                let b = vregs[j];
-                if analysis.interferes(a, b) {
+        for here in &analysis.present {
+            for &a in here {
+                for &b in here {
                     graph.add_edge(a, b);
                 }
             }
@@ -111,12 +108,18 @@ impl InterferenceGraph {
 
     /// Find a node with degree < k (for simplification).
     pub fn find_low_degree(&self, k: usize) -> Option<VReg> {
-        self.degrees.iter().find(|(_, &d)| d < k).map(|(&v, _)| v)
+        self.degrees
+            .iter()
+            .filter(|(_, &d)| d < k)
+            .map(|(&v, _)| v)
+            .min()
     }
 
     /// Returns all vregs in the graph.
     pub fn nodes(&self) -> Vec<VReg> {
-        self.adj.keys().copied().collect()
+        let mut nodes: Vec<VReg> = self.adj.keys().copied().collect();
+        nodes.sort_unstable();
+        nodes
     }
 }
 
