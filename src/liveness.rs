@@ -122,16 +122,24 @@ impl LivenessAnalysis {
         let mut ranges: HashMap<VReg, LiveRange> = HashMap::new();
         for block in blocks {
             for &vreg in &block.uses {
-                let range = ranges.entry(vreg).or_insert(LiveRange::new(block.id, block.id));
+                let range = ranges
+                    .entry(vreg)
+                    .or_insert(LiveRange::new(block.id, block.id));
                 *range = range.merge(&LiveRange::new(block.id, block.id));
             }
             for &vreg in &block.defs {
-                let range = ranges.entry(vreg).or_insert(LiveRange::new(block.id, block.id));
+                let range = ranges
+                    .entry(vreg)
+                    .or_insert(LiveRange::new(block.id, block.id));
                 *range = range.merge(&LiveRange::new(block.id, block.id));
             }
         }
 
-        Self { live_in, live_out, ranges }
+        Self {
+            live_in,
+            live_out,
+            ranges,
+        }
     }
 
     /// Check if two virtual registers have overlapping live ranges.

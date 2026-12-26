@@ -76,7 +76,11 @@ impl GraphColoring {
     }
 
     /// Allocate using a register file directly.
-    pub fn allocate_with_file(&self, graph: &InterferenceGraph, _file: &mut RegisterFile) -> Allocation {
+    pub fn allocate_with_file(
+        &self,
+        graph: &InterferenceGraph,
+        _file: &mut RegisterFile,
+    ) -> Allocation {
         self.allocate(graph)
     }
 }

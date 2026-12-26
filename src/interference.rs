@@ -111,10 +111,7 @@ impl InterferenceGraph {
 
     /// Find a node with degree < k (for simplification).
     pub fn find_low_degree(&self, k: usize) -> Option<VReg> {
-        self.degrees
-            .iter()
-            .find(|(_, &d)| d < k)
-            .map(|(&v, _)| v)
+        self.degrees.iter().find(|(_, &d)| d < k).map(|(&v, _)| v)
     }
 
     /// Returns all vregs in the graph.

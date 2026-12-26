@@ -10,6 +10,6 @@ pub mod spill;
 
 pub use coloring::GraphColoring;
 pub use interference::InterferenceGraph;
-pub use liveness::{LivenessAnalysis, LiveRange};
+pub use liveness::{LiveRange, LivenessAnalysis};
 pub use register::{Register, RegisterClass, RegisterFile};
 pub use spill::SpillManager;

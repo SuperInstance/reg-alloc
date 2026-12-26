@@ -67,7 +67,8 @@ impl SpillManager {
 
     /// Generate a store instruction (spill a register to memory).
     pub fn emit_store(&mut self, reg: Register, slot: SpillSlot) {
-        self.instructions.push(SpillInstruction::Store { reg, slot });
+        self.instructions
+            .push(SpillInstruction::Store { reg, slot });
     }
 
     /// Generate a load instruction (fill from memory to a register).
@@ -77,12 +78,14 @@ impl SpillManager {
 
     /// Generate a virtual register store.
     pub fn emit_vstore(&mut self, vreg: VReg, slot: SpillSlot) {
-        self.instructions.push(SpillInstruction::VStore { vreg, slot });
+        self.instructions
+            .push(SpillInstruction::VStore { vreg, slot });
     }
 
     /// Generate a virtual register load.
     pub fn emit_vload(&mut self, slot: SpillSlot, vreg: VReg) {
-        self.instructions.push(SpillInstruction::VLoad { slot, vreg });
+        self.instructions
+            .push(SpillInstruction::VLoad { slot, vreg });
     }
 
     /// Total spill slots used.
