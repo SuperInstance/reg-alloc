@@ -44,11 +44,12 @@ pub struct SpillManager {
 }
 
 impl SpillManager {
-    /// Create a new spill manager with the given slot size.
+    /// Create a new spill manager with the given slot size in bytes, held to
+    /// the range 1 to 1 MiB so that slots never share an offset.
     pub fn new(slot_size: usize) -> Self {
         Self {
             slot_count: 0,
-            slot_size,
+            slot_size: slot_size.clamp(1, 1 << 20),
             spills: HashMap::new(),
             instructions: Vec::new(),
         }
@@ -59,7 +60,7 @@ impl SpillManager {
         if let Some(&slot) = self.spills.get(&vreg) {
             return slot;
         }
-        let slot = SpillSlot::new(self.slot_count * self.slot_size);
+        let slot = SpillSlot::new(self.slot_count.saturating_mul(self.slot_size));
         self.slot_count += 1;
         self.spills.insert(vreg, slot);
         slot
@@ -67,7 +68,8 @@ impl SpillManager {
 
     /// Generate a store instruction (spill a register to memory).
     pub fn emit_store(&mut self, reg: Register, slot: SpillSlot) {
-        self.instructions.push(SpillInstruction::Store { reg, slot });
+        self.instructions
+            .push(SpillInstruction::Store { reg, slot });
     }
 
     /// Generate a load instruction (fill from memory to a register).
@@ -77,12 +79,14 @@ impl SpillManager {
 
     /// Generate a virtual register store.
     pub fn emit_vstore(&mut self, vreg: VReg, slot: SpillSlot) {
-        self.instructions.push(SpillInstruction::VStore { vreg, slot });
+        self.instructions
+            .push(SpillInstruction::VStore { vreg, slot });
     }
 
     /// Generate a virtual register load.
     pub fn emit_vload(&mut self, slot: SpillSlot, vreg: VReg) {
-        self.instructions.push(SpillInstruction::VLoad { slot, vreg });
+        self.instructions
+            .push(SpillInstruction::VLoad { slot, vreg });
     }
 
     /// Total spill slots used.
@@ -92,7 +96,7 @@ impl SpillManager {
 
     /// Total stack frame bytes needed for spills.
     pub fn frame_size(&self) -> usize {
-        self.slot_count * self.slot_size
+        self.slot_count.saturating_mul(self.slot_size)
     }
 
     /// Get the spill slot for a virtual register.
@@ -115,12 +119,14 @@ impl SpillManager {
         self.instructions.clear();
     }
 
-    /// Spill a set of virtual registers, generating load/store pairs.
+    /// Give each of these virtual registers a spill slot.
+    ///
+    /// No instructions are generated: where to store and load depends on where
+    /// each value is written and read, which this type does not know. Emit them
+    /// with `emit_vstore` and `emit_vload`.
     pub fn spill_vregs(&mut self, vregs: &[VReg]) {
         for &vreg in vregs {
-            let slot = self.allocate_slot(vreg);
-            self.emit_vstore(vreg, slot);
-            self.emit_vload(slot, vreg);
+            self.allocate_slot(vreg);
         }
     }
 }
@@ -170,7 +176,8 @@ mod tests {
         let mut sm = SpillManager::new(4);
         sm.spill_vregs(&[1, 2, 3]);
         assert_eq!(sm.slot_count(), 3);
-        assert_eq!(sm.instruction_count(), 6); // store + load for each
+        // Slots only: placing stores and loads needs the instructions.
+        assert_eq!(sm.instruction_count(), 0);
     }
 
     #[test]

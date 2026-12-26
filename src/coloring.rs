@@ -26,32 +26,29 @@ impl GraphColoring {
         Self { k, class }
     }
 
-    /// Allocate registers using Chaitin-style graph coloring.
+    /// Allocate registers using Chaitin-style graph coloring. At most 256
+    /// registers are used, numbered from 0.
     pub fn allocate(&self, graph: &InterferenceGraph) -> Allocation {
+        let colors: Vec<u8> = (0..=u8::MAX).take(self.k).collect();
+        self.color(graph, &colors)
+    }
+
+    fn color(&self, graph: &InterferenceGraph, colors: &[u8]) -> Allocation {
         let mut work_graph = graph.clone();
         let mut stack: Vec<(VReg, Vec<VReg>)> = Vec::new();
         let mut spilled = Vec::new();
 
-        // Phase 1: Simplify - remove low-degree nodes
-        loop {
-            if let Some(node) = work_graph.find_low_degree(self.k) {
-                let neighbors = work_graph.neighbors(node);
-                let neighbors_vec = neighbors;
-                work_graph.remove_node(node);
-                stack.push((node, neighbors_vec));
-            } else if work_graph.node_count() > 0 {
-                // Potential spill: pick highest degree node
-                let spill = work_graph
-                    .nodes()
-                    .into_iter()
-                    .max_by_key(|&n| work_graph.degree(n))
-                    .unwrap();
-                let neighbors = work_graph.neighbors(spill);
-                work_graph.remove_node(spill);
-                stack.push((spill, neighbors));
-            } else {
-                break;
-            }
+        // Phase 1: Simplify - remove low-degree nodes, else push the node of
+        // highest degree and hope it can still be colored.
+        while let Some(node) = work_graph.find_low_degree(colors.len()).or_else(|| {
+            work_graph
+                .nodes()
+                .into_iter()
+                .max_by_key(|&n| work_graph.degree(n))
+        }) {
+            let neighbors = work_graph.neighbors(node);
+            work_graph.remove_node(node);
+            stack.push((node, neighbors));
         }
 
         // Phase 2: Select - assign colors
@@ -63,9 +60,9 @@ impl GraphColoring {
                 .collect();
 
             // Find a free color
-            let color = (0..self.k as u8).find(|c| !used_colors.contains(c));
+            let color = colors.iter().find(|c| !used_colors.contains(c));
 
-            if let Some(c) = color {
+            if let Some(&c) = color {
                 mapping.insert(vreg, Register::new(c, self.class));
             } else {
                 spilled.push(vreg);
@@ -75,9 +72,21 @@ impl GraphColoring {
         Allocation { mapping, spilled }
     }
 
-    /// Allocate using a register file directly.
-    pub fn allocate_with_file(&self, graph: &InterferenceGraph, _file: &mut RegisterFile) -> Allocation {
-        self.allocate(graph)
+    /// Like [`GraphColoring::allocate`], but uses at most K of the registers of
+    /// this class that are free in `file`. The file is not changed.
+    pub fn allocate_with_file(
+        &self,
+        graph: &InterferenceGraph,
+        file: &mut RegisterFile,
+    ) -> Allocation {
+        let colors: Vec<u8> = file
+            .registers()
+            .iter()
+            .filter(|r| r.class == self.class && !file.is_allocated(**r))
+            .map(|r| r.number)
+            .take(self.k)
+            .collect();
+        self.color(graph, &colors)
     }
 }
 

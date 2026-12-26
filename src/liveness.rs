@@ -23,7 +23,7 @@ impl LiveRange {
 
     /// Length of the range.
     pub fn len(&self) -> usize {
-        self.end.saturating_sub(self.start) + 1
+        self.end.saturating_sub(self.start).saturating_add(1)
     }
 
     /// Returns true if the range is a single point (len == 1).
@@ -58,7 +58,7 @@ pub struct LivenessBlock {
     pub id: usize,
     /// Virtual registers defined (written) in this block.
     pub defs: HashSet<VReg>,
-    /// Virtual registers used (read) in this block.
+    /// Virtual registers read in this block before any write in the same block.
     pub uses: HashSet<VReg>,
     /// Successor block indices.
     pub successors: Vec<usize>,
@@ -71,13 +71,42 @@ pub struct LivenessAnalysis {
     pub live_in: HashMap<usize, HashSet<VReg>>,
     /// Live-out sets per block.
     pub live_out: HashMap<usize, HashSet<VReg>>,
-    /// Live ranges per virtual register.
+    /// For each virtual register, the lowest and highest block id at which it
+    /// is present. A summary only: interference does not use it.
     pub ranges: HashMap<VReg, LiveRange>,
+    /// Per block: every register live, read or written there.
+    pub(crate) present: Vec<HashSet<VReg>>,
 }
 
+/// Largest number of distinct virtual registers in one analysis.
+pub const MAX_VREGS: usize = 4096;
+
 impl LivenessAnalysis {
-    /// Run liveness analysis on a sequence of blocks.
-    pub fn analyze(blocks: &[LivenessBlock]) -> Self {
+    /// Run liveness analysis on the blocks of a function.
+    ///
+    /// Fails on a repeated block id, a successor that names no block, or more
+    /// than [`MAX_VREGS`] registers: any of these would give a wrong answer or
+    /// use unbounded memory.
+    pub fn analyze(blocks: &[LivenessBlock]) -> Result<Self, String> {
+        let mut ids = HashSet::new();
+        let mut vregs = HashSet::new();
+        for block in blocks {
+            if !ids.insert(block.id) {
+                return Err(format!("block id {} is used twice", block.id));
+            }
+            vregs.extend(block.defs.iter().chain(&block.uses).copied());
+            if vregs.len() > MAX_VREGS {
+                return Err(format!("more than {MAX_VREGS} virtual registers"));
+            }
+        }
+        if let Some(s) = blocks
+            .iter()
+            .flat_map(|b| &b.successors)
+            .find(|s| !ids.contains(s))
+        {
+            return Err(format!("successor {s} is not a block"));
+        }
+
         let mut live_in: HashMap<usize, HashSet<VReg>> = HashMap::new();
         let mut live_out: HashMap<usize, HashSet<VReg>> = HashMap::new();
 
@@ -118,28 +147,38 @@ impl LivenessAnalysis {
             }
         }
 
-        // Compute live ranges per vreg
+        // Without the order of instructions inside a block, any two registers
+        // present in a block may be live at the same time.
         let mut ranges: HashMap<VReg, LiveRange> = HashMap::new();
+        let mut present = Vec::with_capacity(blocks.len());
         for block in blocks {
-            for &vreg in &block.uses {
-                let range = ranges.entry(vreg).or_insert(LiveRange::new(block.id, block.id));
-                *range = range.merge(&LiveRange::new(block.id, block.id));
+            let mut here: HashSet<VReg> = block.defs.union(&block.uses).copied().collect();
+            here.extend(live_in.get(&block.id).into_iter().flatten().copied());
+            here.extend(live_out.get(&block.id).into_iter().flatten().copied());
+            let point = LiveRange::new(block.id, block.id);
+            for &vreg in &here {
+                let range = ranges.entry(vreg).or_insert(point);
+                *range = range.merge(&point);
             }
-            for &vreg in &block.defs {
-                let range = ranges.entry(vreg).or_insert(LiveRange::new(block.id, block.id));
-                *range = range.merge(&LiveRange::new(block.id, block.id));
-            }
+            present.push(here);
         }
 
-        Self { live_in, live_out, ranges }
+        Ok(Self {
+            live_in,
+            live_out,
+            ranges,
+            present,
+        })
     }
 
-    /// Check if two virtual registers have overlapping live ranges.
+    /// True if the two registers may need to be live at once, so they must not
+    /// share a physical register. Errs on the side of true within one block.
     pub fn interferes(&self, a: VReg, b: VReg) -> bool {
-        match (self.ranges.get(&a), self.ranges.get(&b)) {
-            (Some(ra), Some(rb)) => ra.overlaps(rb),
-            _ => false,
-        }
+        a != b
+            && self
+                .present
+                .iter()
+                .any(|here| here.contains(&a) && here.contains(&b))
     }
 
     /// Get the live range for a virtual register.
@@ -198,7 +237,7 @@ mod tests {
                 successors: vec![],
             },
         ];
-        let analysis = LivenessAnalysis::analyze(&blocks);
+        let analysis = LivenessAnalysis::analyze(&blocks).unwrap();
         // vreg 1 should be live-in to block 1 (used there, defined in block 0)
         assert!(analysis.live_in[&1].contains(&1));
     }
@@ -219,7 +258,7 @@ mod tests {
                 successors: vec![],
             },
         ];
-        let analysis = LivenessAnalysis::analyze(&blocks);
+        let analysis = LivenessAnalysis::analyze(&blocks).unwrap();
         assert!(analysis.interferes(1, 2));
     }
 
@@ -245,7 +284,7 @@ mod tests {
                 successors: vec![],
             },
         ];
-        let analysis = LivenessAnalysis::analyze(&blocks);
+        let analysis = LivenessAnalysis::analyze(&blocks).unwrap();
         // vreg1 live in 0-1, vreg2 live in 1-2 - they overlap at block 1
         assert!(analysis.interferes(1, 2));
     }
